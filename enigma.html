@@ -1,0 +1,592 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Encrypt and decrypt text in your browser with AES-GCM and save keys for your apps.">
+  <title>Enigma</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #111210;
+      --panel: #1b1d19;
+      --field: #141612;
+      --line: #383c32;
+      --ink: #f4f4ec;
+      --muted: #b4b8aa;
+      --accent: #e3f78e;
+      --error: #ffb6aa;
+      --mono: ui-monospace, Consolas, "Liberation Mono", monospace;
+      font: 100% / 1.5 system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: radial-gradient(ellipse at 75% 0, #292f21, transparent 50rem), var(--bg);
+    }
+    main { width: min(72rem, calc(100% - 3rem)); margin: auto; }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: .65rem 1rem;
+      padding: 1.25rem 0;
+      color: var(--muted);
+      font: .8125rem / 1.6 var(--mono);
+    }
+    header { border-bottom: 1px solid var(--line); }
+    .brand { color: var(--ink); display: flex; gap: .75rem; align-items: center; font-weight: 700; }
+    .mark { width: 1.75rem; height: 1.75rem; padding: .3rem; border: 1px solid #829151; border-radius: .4rem; color: var(--accent); }
+    .hero { padding: clamp(2rem, 5vw, 4rem) 0 1.85rem; }
+    h1 { margin: 0; font-size: clamp(3.6rem, 8vw, 6.5rem); line-height: .98; letter-spacing: -.085em; font-weight: 750; }
+    .hero p { margin: .95rem 0 0; color: var(--muted); font-size: 1.0625rem; }
+    .layout { display: grid; grid-template-columns: minmax(16rem, .48fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+    .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 1rem; padding: clamp(1rem, 2.5vw, 1.5rem); min-width: 0; }
+    h2 { margin: 0; font-size: 1.25rem; letter-spacing: -.025em; }
+    .heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .6rem; margin-bottom: 1rem; }
+    p { margin: 0; }
+    .group { margin-bottom: 1rem; }
+    .separator { border: 0; border-top: 1px solid var(--line); margin: 1.25rem 0; }
+    label, legend { display: block; font-size: .875rem; font-weight: 650; }
+    .group > label { margin-bottom: .4rem; }
+    input, select, textarea, button { font: inherit; color: inherit; }
+    input, select, textarea { background: var(--field); border: 1px solid var(--line); border-radius: .5rem; width: 100%; min-width: 0; padding: .65rem .75rem; }
+    input[type=password], .key-input, textarea { font-family: var(--mono); font-size: .9375rem; }
+    select {
+      appearance: none;
+      padding-right: 2rem;
+      background: var(--field) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%23c8ccbc' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right .65rem center;
+    }
+    textarea { display: block; resize: vertical; min-height: 12.5rem; }
+    textarea::placeholder, input::placeholder { color: #9a9f90; opacity: 1; }
+    button {
+      background: transparent;
+      border: 1px solid #4b5042;
+      border-radius: .5rem;
+      padding: .5rem .75rem;
+      cursor: pointer;
+      font-size: .875rem;
+      font-weight: 650;
+      white-space: nowrap;
+    }
+    button:hover:enabled { background: #303528; }
+    button:disabled { opacity: .48; cursor: default; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .primary { background: var(--accent); border-color: var(--accent); color: #1b2410; }
+    .primary:hover:enabled { background: #f0ffb9; }
+    .danger { color: var(--error); }
+    .row { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+    .key-field { display: flex; gap: .4rem; }
+    .key-field input { flex: 1; }
+    .key-field button { background: var(--field); }
+    .chip { color: var(--accent); font: .8125rem var(--mono); border: 1px solid #515b36; border-radius: 2rem; padding: .35rem .65rem; }
+    fieldset { border: 0; padding: 0; margin: 0 0 1.25rem; }
+    legend { margin-bottom: .4rem; }
+    .modes { display: inline-flex; gap: .2rem; background: var(--field); border: 1px solid var(--line); border-radius: .6rem; padding: .2rem; }
+    .modes label { position: relative; cursor: pointer; }
+    .modes input { position: absolute; width: 1px; height: 1px; opacity: 0; padding: 0; }
+    .modes span { display: block; border-radius: .375rem; padding: .45rem .9rem; color: var(--muted); }
+    .modes input:checked + span { background: #343c26; color: var(--accent); }
+    .modes input:focus-visible + span { outline: 2px solid var(--accent); }
+    .editors { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+    .editor-label { display: flex; align-items: baseline; justify-content: space-between; gap: .25rem; flex-wrap: wrap; margin-bottom: .4rem; }
+    .editor-label span { color: var(--muted); font: .75rem var(--mono); }
+    .actions { margin-top: 1rem; }
+    #run { min-width: 7rem; }
+    .status { color: var(--muted); font-size: .875rem; }
+    .status:not(:empty) { margin-top: .7rem; }
+    .status[data-error] { color: var(--error); }
+    dialog { color: var(--ink); width: min(27rem, calc(100% - 2rem)); }
+    dialog::backdrop { background: #000a; }
+    #generate-app-key { margin-top: .5rem; }
+    #key-change-warning:not(:empty) { margin-bottom: 1rem; }
+    dialog .row { justify-content: flex-end; }
+    @media (max-width: 51rem) { .layout { grid-template-columns: 1fr; } }
+    @media (max-width: 35rem) {
+      main { width: calc(100% - 1.5rem); }
+      .editors { grid-template-columns: 1fr; }
+      textarea { min-height: 8rem; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="brand">
+        <svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></svg>
+        ENIGMA
+      </div>
+      <span>Browser-local encryption</span>
+    </header>
+
+    <div class="hero">
+      <h1>Enigma</h1>
+      <p>Encrypt and decrypt text with your own keys.</p>
+    </div>
+
+    <div class="layout">
+      <section class="panel" aria-labelledby="keys-title">
+        <div class="heading"><h2 id="keys-title">Apps &amp; keys</h2></div>
+        <div class="group">
+          <label for="apps">Saved app</label>
+          <select id="apps"><option value="">Manual key</option></select>
+        </div>
+        <div class="row">
+          <button id="add" type="button">New app</button>
+          <button id="edit" type="button" disabled>Edit app</button>
+        </div>
+        <hr class="separator">
+        <div class="group">
+          <label for="key">Encryption key</label>
+          <div class="key-field">
+            <input class="key-input" id="key" type="password" autocomplete="off" spellcheck="false" placeholder="Enter your key">
+            <button type="button" data-reveal="key" aria-controls="key">Show</button>
+          </div>
+        </div>
+        <button id="generate" type="button">Generate key</button>
+        <p class="status" id="key-status" role="status"></p>
+      </section>
+
+      <section class="panel" aria-labelledby="cipher-title">
+        <div class="heading">
+          <h2 id="cipher-title">Cipher</h2>
+          <span class="chip">AES-GCM / 256-bit</span>
+        </div>
+        <form id="cipher">
+          <fieldset>
+            <legend>Operation</legend>
+            <div class="modes">
+              <label><input type="radio" name="mode" value="encrypt" checked><span>Encrypt</span></label>
+              <label><input type="radio" name="mode" value="decrypt"><span>Decrypt</span></label>
+            </div>
+          </fieldset>
+          <div class="editors">
+            <div>
+              <div class="editor-label"><label for="source">Input</label><span id="source-format">Plain text</span></div>
+              <textarea id="source" spellcheck="false" aria-describedby="source-format" placeholder="Enter text to encrypt"></textarea>
+            </div>
+            <div>
+              <div class="editor-label"><label for="result">Output</label><span id="result-format">Base64</span></div>
+              <textarea id="result" readonly spellcheck="false" aria-describedby="result-format" placeholder="Encrypted text appears here"></textarea>
+            </div>
+          </div>
+          <div class="row actions">
+            <button class="primary" id="run" type="submit">Encrypt</button>
+            <button id="copy" type="button" disabled>Copy output</button>
+          </div>
+          <p id="cipher-status" class="status" role="status"></p>
+        </form>
+      </section>
+    </div>
+
+    <noscript>Enable JavaScript to use Enigma.</noscript>
+  </main>
+
+  <dialog id="app-dialog" class="panel" aria-labelledby="dialog-title">
+    <div class="heading"><h2 id="dialog-title">New app</h2></div>
+    <form id="app-form">
+      <div class="group">
+        <label for="app-name">App name</label>
+        <input id="app-name" maxlength="100" placeholder="e.g. ToDo Test" autocomplete="off" required autofocus>
+      </div>
+      <div class="group">
+        <label for="app-key">App key</label>
+        <div class="key-field">
+          <input class="key-input" id="app-key" type="password" autocomplete="off" spellcheck="false" required>
+          <button type="button" data-reveal="app-key" aria-controls="app-key">Show</button>
+        </div>
+        <button id="generate-app-key" type="button">Generate key</button>
+      </div>
+      <p id="key-change-warning" class="status" role="status"></p>
+      <div class="row">
+        <button class="danger" id="delete" type="button" hidden>Delete app</button>
+        <button id="cancel" type="button">Cancel</button>
+        <button class="primary" id="save" type="submit">Save app</button>
+      </div>
+      <p id="app-status" class="status" role="status"></p>
+    </form>
+  </dialog>
+
+  <script>
+    "use strict";
+
+    const storageName = "enigma.apps.v1";
+    // Public, fixed AES-256 key for obscuring saved app keys in localStorage.
+    const storageKeyBase64 = "0BaWnryW1a3ls2Zbz+crJMvmRWc4ixF1I4S/m0Fl5QI=";
+    const aes = { name: "AES-GCM", length: 256 };
+    const encoder = new TextEncoder();
+    const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+    const byId = (id) => document.getElementById(id);
+    const apps = byId("apps");
+    const keyInput = byId("key");
+    const source = byId("source");
+    const result = byId("result");
+    const cipher = byId("cipher");
+    const run = byId("run");
+    const copy = byId("copy");
+    const dialog = byId("app-dialog");
+    const appKey = byId("app-key");
+    const appName = byId("app-name");
+    const save = byId("save");
+    const remove = byId("delete");
+    let editingId = "";
+    let editingRecord;
+    let originalAppKey = "";
+    let loadingKey = false;
+    let running = false;
+    let saving = false;
+    let storageAvailable = false;
+    let keyRequest = 0;
+    let cipherRevision = 0;
+
+    function status(id, message = "", error = false) {
+      const element = byId(id);
+      element.textContent = message;
+      element.toggleAttribute("data-error", error);
+    }
+
+    function randomBytes(length) {
+      return crypto.getRandomValues(new Uint8Array(length));
+    }
+
+    function generateKey() {
+      return toBase64(randomBytes(32));
+    }
+
+    function toBase64(...parts) {
+      let binary = "";
+      for (const part of parts) {
+        for (let offset = 0; offset < part.length; offset += 8192) {
+          binary += String.fromCharCode(...part.subarray(offset, offset + 8192));
+        }
+      }
+      return btoa(binary);
+    }
+
+    function fromBase64(value) {
+      return Uint8Array.from(atob(value), (character) => character.charCodeAt(0));
+    }
+
+    function gcm(iv) {
+      return { name: aes.name, iv, tagLength: 128 };
+    }
+
+    async function deriveKey(secret, salt) {
+      const material = await crypto.subtle.importKey("raw", encoder.encode(secret), "PBKDF2", false, ["deriveKey"]);
+      return crypto.subtle.deriveKey(
+        { name: "PBKDF2", hash: "SHA-256", salt, iterations: 600000 },
+        material, aes, false, ["encrypt", "decrypt"]
+      );
+    }
+
+    async function encryptText(text, secret) {
+      const salt = randomBytes(16);
+      const iv = randomBytes(12);
+      const key = await deriveKey(secret, salt);
+      const sealed = await crypto.subtle.encrypt(gcm(iv), key, encoder.encode(text));
+      // v1 Base64 payload: version byte, 16-byte salt, 12-byte IV, ciphertext and 16-byte tag.
+      return toBase64(Uint8Array.of(1), salt, iv, new Uint8Array(sealed));
+    }
+
+    async function decryptText(text, secret) {
+      let payload;
+      try {
+        payload = fromBase64(text);
+      } catch {
+        throw new Error("Enter valid Base64 ciphertext.");
+      }
+      if (payload.length < 45 || payload[0] !== 1) {
+        throw new Error("Enter Base64 ciphertext in Enigma’s format.");
+      }
+      const key = await deriveKey(secret, payload.subarray(1, 17));
+      try {
+        const plaintext = await crypto.subtle.decrypt(gcm(payload.subarray(17, 29)), key, payload.subarray(29));
+        return decoder.decode(plaintext);
+      } catch {
+        throw new Error("Decryption failed. Check the key and ciphertext.");
+      }
+    }
+
+    async function sealAppKey(secret) {
+      const key = await crypto.subtle.importKey("raw", fromBase64(storageKeyBase64), aes, false, ["encrypt"]);
+      const iv = randomBytes(12);
+      const sealed = await crypto.subtle.encrypt(gcm(iv), key, encoder.encode(secret));
+      return toBase64(iv, new Uint8Array(sealed));
+    }
+
+    async function openAppKey(value) {
+      const bytes = fromBase64(value);
+      const key = await crypto.subtle.importKey("raw", fromBase64(storageKeyBase64), aes, false, ["decrypt"]);
+      return decoder.decode(await crypto.subtle.decrypt(gcm(bytes.subarray(0, 12)), key, bytes.subarray(12)));
+    }
+
+    function readApps() {
+      const records = JSON.parse(localStorage.getItem(storageName) ?? "[]");
+      if (!Array.isArray(records) || records.some((app) =>
+        typeof app?.id !== "string" || typeof app.name !== "string" || typeof app.sealed !== "string")) {
+        throw new Error("Invalid saved apps");
+      }
+      return records;
+    }
+
+    function refreshApps(selected = apps.value) {
+      try {
+        const records = readApps();
+        apps.replaceChildren(new Option("Manual key", ""), ...records.map((app) => new Option(app.name, app.id)));
+        apps.value = records.some((app) => app.id === selected) ? selected : "";
+        storageAvailable = true;
+      } catch {
+        apps.replaceChildren(new Option("Manual key", ""));
+        storageAvailable = false;
+        status("key-status", "Saved apps could not be read from this browser.", true);
+      }
+      updateKeyControls();
+    }
+
+    function updateKeyControls() {
+      keyInput.disabled = loadingKey;
+      byId("add").disabled = loadingKey || !storageAvailable;
+      byId("edit").disabled = loadingKey || !storageAvailable || !apps.value;
+      run.disabled = loadingKey || running || !globalThis.crypto?.subtle;
+    }
+
+    function setVisibility(input, visible) {
+      input.type = visible ? "text" : "password";
+      const button = document.querySelector(`[data-reveal="${input.id}"]`);
+      button.textContent = visible ? "Hide" : "Show";
+      button.setAttribute("aria-label", `${button.textContent} ${input === appKey ? "app key" : "encryption key"}`);
+    }
+
+    function invalidateResult() {
+      cipherRevision++;
+      result.value = "";
+      copy.disabled = true;
+      status("cipher-status");
+    }
+
+    function setManualKey() {
+      keyRequest++;
+      loadingKey = false;
+      apps.value = "";
+      updateKeyControls();
+      invalidateResult();
+      status("key-status");
+    }
+
+    async function loadSelectedApp() {
+      const request = ++keyRequest;
+      const id = apps.value;
+      keyInput.value = "";
+      setVisibility(keyInput, false);
+      invalidateResult();
+      status("key-status");
+      loadingKey = Boolean(id);
+      updateKeyControls();
+      if (!id) return;
+
+      try {
+        const record = readApps().find((app) => app.id === id);
+        const secret = await openAppKey(record.sealed);
+        if (request === keyRequest) keyInput.value = secret;
+      } catch {
+        if (request === keyRequest) status("key-status", "This app’s saved key could not be loaded.", true);
+      } finally {
+        if (request === keyRequest) {
+          loadingKey = false;
+          updateKeyControls();
+        }
+      }
+    }
+
+    function openAppDialog(id) {
+      try {
+        editingId = id;
+        editingRecord = id ? readApps().find((app) => app.id === id) : undefined;
+        if (id && !editingRecord) throw new Error("Missing app");
+        byId("dialog-title").textContent = id ? "Edit app" : "New app";
+        appName.value = editingRecord?.name ?? "";
+        appKey.value = keyInput.value;
+        originalAppKey = id ? appKey.value : "";
+        setVisibility(appKey, false);
+        remove.hidden = !id;
+        byId("generate-app-key").hidden = Boolean(id);
+        status("key-change-warning");
+        status("app-status");
+        dialog.showModal();
+      } catch {
+        status("key-status", "Could not open this app. Try selecting it again.", true);
+      }
+    }
+
+    function currentAppIndex(records) {
+      const index = records.findIndex((app) => app.id === editingId);
+      const current = records[index];
+      if (!current || current.name !== editingRecord.name || current.sealed !== editingRecord.sealed) {
+        throw new Error("This app changed in another tab. Reopen it and try again.");
+      }
+      return index;
+    }
+
+    document.querySelectorAll("[data-reveal]").forEach((button) => {
+      const input = byId(button.dataset.reveal);
+      setVisibility(input, false);
+      button.addEventListener("click", () => setVisibility(input, input.type === "password"));
+    });
+
+    apps.addEventListener("change", loadSelectedApp);
+    keyInput.addEventListener("input", setManualKey);
+    byId("generate").addEventListener("click", () => {
+      setManualKey();
+      keyInput.value = generateKey();
+      status("key-status", "Key generated. Use New app to save it.");
+    });
+    byId("generate-app-key").addEventListener("click", () => {
+      if (!saving) appKey.value = generateKey();
+    });
+    appKey.addEventListener("input", () => {
+      const changed = Boolean(editingId) && appKey.value !== originalAppKey;
+      const warning = "Changing this app’s key will prevent it from decrypting values encrypted with the previous key. Keep a copy of the previous key.";
+      status("key-change-warning", changed ? warning : "", changed);
+    });
+    byId("add").addEventListener("click", () => openAppDialog(""));
+    byId("edit").addEventListener("click", () => openAppDialog(apps.value));
+    byId("cancel").addEventListener("click", () => dialog.close());
+    dialog.addEventListener("cancel", (event) => {
+      if (saving) event.preventDefault();
+    });
+    dialog.addEventListener("close", () => {
+      appKey.value = "";
+      originalAppKey = "";
+      editingRecord = undefined;
+    });
+
+    byId("app-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (saving) return;
+      const name = appName.value.trim();
+      if (!name) {
+        status("app-status", "Enter a name for this app.", true);
+        appName.focus();
+        return;
+      }
+      saving = true;
+      save.disabled = remove.disabled = byId("cancel").disabled = appName.disabled = appKey.disabled = true;
+      status("app-status");
+      try {
+        const sealed = await sealAppKey(appKey.value);
+        const records = readApps();
+        const id = editingId || crypto.randomUUID();
+        const index = editingId ? currentAppIndex(records) : records.length;
+        records[index] = { id, name, sealed };
+        localStorage.setItem(storageName, JSON.stringify(records));
+        dialog.close();
+        refreshApps(id);
+        await loadSelectedApp();
+      } catch (error) {
+        if (dialog.open) {
+          const message = error.message.startsWith("This app changed") ? error.message : "Could not save this app in browser storage.";
+          status("app-status", message, true);
+        }
+      } finally {
+        saving = false;
+        save.disabled = remove.disabled = byId("cancel").disabled = appName.disabled = appKey.disabled = false;
+      }
+    });
+
+    remove.addEventListener("click", () => {
+      if (saving || !confirm(`Delete “${editingRecord.name}” and its saved key from this browser?`)) return;
+      try {
+        const records = readApps();
+        records.splice(currentAppIndex(records), 1);
+        localStorage.setItem(storageName, JSON.stringify(records));
+        dialog.close();
+        refreshApps("");
+        loadSelectedApp();
+        status("key-status", "App deleted.");
+      } catch (error) {
+        const message = error.message.startsWith("This app changed") ? error.message : "Could not delete this app from browser storage.";
+        status("app-status", message, true);
+      }
+    });
+
+    window.addEventListener("storage", (event) => {
+      if (event.storageArea !== localStorage || (event.key !== storageName && event.key !== null)) return;
+      const selected = apps.value;
+      refreshApps();
+      if (selected && storageAvailable) loadSelectedApp();
+    });
+
+    cipher.addEventListener("change", (event) => {
+      if (event.target.name !== "mode") return;
+      const encrypting = cipher.elements.mode.value === "encrypt";
+      run.textContent = encrypting ? "Encrypt" : "Decrypt";
+      byId("source-format").textContent = encrypting ? "Plain text" : "Base64";
+      byId("result-format").textContent = encrypting ? "Base64" : "Plain text";
+      source.placeholder = encrypting ? "Enter text to encrypt" : "Paste Base64 to decrypt";
+      result.placeholder = encrypting ? "Encrypted text appears here" : "Decrypted text appears here";
+      invalidateResult();
+    });
+    source.addEventListener("input", invalidateResult);
+
+    cipher.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (run.disabled) return;
+      invalidateResult();
+      const revision = cipherRevision;
+      if (!keyInput.value) {
+        status("cipher-status", "Enter a key or choose a saved app.", true);
+        keyInput.focus();
+        return;
+      }
+      const encrypting = cipher.elements.mode.value === "encrypt";
+      if (!source.value || (!encrypting && !source.value.trim())) {
+        status("cipher-status", "Enter text in the input field.", true);
+        source.focus();
+        return;
+      }
+      running = true;
+      updateKeyControls();
+      status("cipher-status", encrypting ? "Encrypting…" : "Decrypting…");
+      try {
+        const operation = encrypting ? encryptText : decryptText;
+        const output = await operation(source.value, keyInput.value);
+        if (revision === cipherRevision) {
+          result.value = output;
+          copy.disabled = !output;
+          status("cipher-status", encrypting ? "Text encrypted." : "Text decrypted.");
+        }
+      } catch (error) {
+        if (revision === cipherRevision) {
+          status("cipher-status", encrypting ? "Encryption failed. Try again." : error.message, true);
+        }
+      } finally {
+        running = false;
+        updateKeyControls();
+      }
+    });
+
+    copy.addEventListener("click", async () => {
+      const revision = cipherRevision;
+      try {
+        await navigator.clipboard.writeText(result.value);
+        if (revision === cipherRevision) status("cipher-status", "Output copied.");
+      } catch {
+        if (revision !== cipherRevision) return;
+        result.focus();
+        result.select();
+        status("cipher-status", "Output selected. Copy it with your keyboard.");
+      }
+    });
+
+    if (globalThis.crypto?.subtle) {
+      refreshApps();
+    } else {
+      updateKeyControls();
+      byId("generate").disabled = true;
+      status("cipher-status", "Open Enigma over HTTPS or localhost to use browser encryption.", true);
+    }
+  </script>
+</body>
+</html>
