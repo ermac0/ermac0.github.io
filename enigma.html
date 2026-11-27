@@ -141,7 +141,7 @@
         <div class="group">
           <label for="key">Encryption key</label>
           <div class="key-field">
-            <input class="key-input" id="key" type="password" autocomplete="off" spellcheck="false" placeholder="Enter your key">
+            <input class="key-input" id="key" type="password" autocomplete="off" spellcheck="false" placeholder="32-byte Base64 key">
             <button type="button" data-reveal="key" aria-controls="key">Show</button>
           </div>
         </div>
@@ -194,7 +194,7 @@
       <div class="group">
         <label for="app-key">App key</label>
         <div class="key-field">
-          <input class="key-input" id="app-key" type="password" autocomplete="off" spellcheck="false" required>
+          <input class="key-input" id="app-key" type="password" autocomplete="off" spellcheck="false" placeholder="32-byte Base64 key" required>
           <button type="button" data-reveal="app-key" aria-controls="app-key">Show</button>
         </div>
         <button id="generate-app-key" type="button">Generate key</button>
@@ -216,6 +216,8 @@
     // Public, fixed AES-256 key for obscuring saved app keys in localStorage.
     const storageKeyBase64 = "0BaWnryW1a3ls2Zbz+crJMvmRWc4ixF1I4S/m0Fl5QI=";
     const aes = { name: "AES-GCM", length: 256 };
+    const keyBytes = aes.length / 8;
+    const keyError = "Enter a 32-byte key in standard Base64 (44 characters ending in =).";
     const encoder = new TextEncoder();
     const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
     const byId = (id) => document.getElementById(id);
@@ -252,7 +254,7 @@
     }
 
     function generateKey() {
-      return toBase64(randomBytes(32));
+      return toBase64(randomBytes(keyBytes));
     }
 
     function toBase64(...parts) {
@@ -273,36 +275,33 @@
       return { name: aes.name, iv, tagLength: 128 };
     }
 
-    async function deriveKey(secret, salt) {
-      const material = await crypto.subtle.importKey("raw", encoder.encode(secret), "PBKDF2", false, ["deriveKey"]);
-      return crypto.subtle.deriveKey(
-        { name: "PBKDF2", hash: "SHA-256", salt, iterations: 600000 },
-        material, aes, false, ["encrypt", "decrypt"]
-      );
+    function decodeKey(value) {
+      if (!/^[A-Za-z0-9+/]{43}=$/.test(value)) return null;
+      const bytes = fromBase64(value);
+      return bytes.length === keyBytes && toBase64(bytes) === value ? bytes : null;
     }
 
-    async function encryptText(text, secret) {
-      const salt = randomBytes(16);
+    async function encryptText(text, bytes) {
       const iv = randomBytes(12);
-      const key = await deriveKey(secret, salt);
+      const key = await crypto.subtle.importKey("raw", bytes, aes, false, ["encrypt"]);
       const sealed = await crypto.subtle.encrypt(gcm(iv), key, encoder.encode(text));
-      // v1 Base64 payload: version byte, 16-byte salt, 12-byte IV, ciphertext and 16-byte tag.
-      return toBase64(Uint8Array.of(1), salt, iv, new Uint8Array(sealed));
+      // v1 Base64 payload: version byte, 12-byte IV, ciphertext and 16-byte tag.
+      return toBase64(Uint8Array.of(1), iv, new Uint8Array(sealed));
     }
 
-    async function decryptText(text, secret) {
+    async function decryptText(text, bytes) {
       let payload;
       try {
         payload = fromBase64(text);
       } catch {
         throw new Error("Enter valid Base64 ciphertext.");
       }
-      if (payload.length < 45 || payload[0] !== 1) {
+      if (payload.length < 29 || payload[0] !== 1) {
         throw new Error("Enter Base64 ciphertext in Enigma’s format.");
       }
-      const key = await deriveKey(secret, payload.subarray(1, 17));
+      const key = await crypto.subtle.importKey("raw", bytes, aes, false, ["decrypt"]);
       try {
-        const plaintext = await crypto.subtle.decrypt(gcm(payload.subarray(17, 29)), key, payload.subarray(29));
+        const plaintext = await crypto.subtle.decrypt(gcm(payload.subarray(1, 13)), key, payload.subarray(13));
         return decoder.decode(plaintext);
       } catch {
         throw new Error("Decryption failed. Check the key and ciphertext.");
@@ -389,7 +388,10 @@
       try {
         const record = readApps().find((app) => app.id === id);
         const secret = await openAppKey(record.sealed);
-        if (request === keyRequest) keyInput.value = secret;
+        if (request === keyRequest) {
+          keyInput.value = secret;
+          if (!decodeKey(secret)) status("key-status", "This saved app needs a 32-byte Base64 key. Use Edit app to replace it.", true);
+        }
       } catch {
         if (request === keyRequest) status("key-status", "This app’s saved key could not be loaded.", true);
       } finally {
@@ -443,9 +445,13 @@
       status("key-status", "Key generated. Use New app to save it.");
     });
     byId("generate-app-key").addEventListener("click", () => {
-      if (!saving) appKey.value = generateKey();
+      if (!saving) {
+        appKey.value = generateKey();
+        status("app-status");
+      }
     });
     appKey.addEventListener("input", () => {
+      status("app-status");
       const changed = Boolean(editingId) && appKey.value !== originalAppKey;
       const warning = "Changing this app’s key will prevent it from decrypting values encrypted with the previous key. Keep a copy of the previous key.";
       status("key-change-warning", changed ? warning : "", changed);
@@ -469,6 +475,11 @@
       if (!name) {
         status("app-status", "Enter a name for this app.", true);
         appName.focus();
+        return;
+      }
+      if (!decodeKey(appKey.value)) {
+        status("app-status", keyError, true);
+        appKey.focus();
         return;
       }
       saving = true;
@@ -540,6 +551,12 @@
         keyInput.focus();
         return;
       }
+      const key = decodeKey(keyInput.value);
+      if (!key) {
+        status("cipher-status", keyError, true);
+        keyInput.focus();
+        return;
+      }
       const encrypting = cipher.elements.mode.value === "encrypt";
       if (!source.value || (!encrypting && !source.value.trim())) {
         status("cipher-status", "Enter text in the input field.", true);
@@ -551,7 +568,7 @@
       status("cipher-status", encrypting ? "Encrypting…" : "Decrypting…");
       try {
         const operation = encrypting ? encryptText : decryptText;
-        const output = await operation(source.value, keyInput.value);
+        const output = await operation(source.value, key);
         if (revision === cipherRevision) {
           result.value = output;
           copy.disabled = !output;
