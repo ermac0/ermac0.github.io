@@ -98,16 +98,25 @@
     .status { color: var(--muted); font-size: .875rem; }
     .status:not(:empty) { margin-top: .7rem; }
     .status[data-error] { color: var(--error); }
-    dialog { color: var(--ink); width: min(27rem, calc(100% - 2rem)); }
+    dialog { color: var(--ink); width: min(38rem, calc(100% - 2rem)); }
     dialog::backdrop { background: #000a; }
     #generate-app-key { margin-top: .5rem; }
     #key-change-warning:not(:empty) { margin-bottom: 1rem; }
     dialog .row { justify-content: flex-end; }
+    .ring-list { display: grid; gap: .65rem; margin: .75rem 0; }
+    .ring-key { min-width: 0; margin: 0; padding: .75rem; border: 1px solid var(--line); border-radius: .6rem; }
+    .ring-key legend { padding: 0 .35rem; margin: 0; }
+    .ring-key .row { justify-content: flex-start; margin-top: .65rem; }
+    .ring-fields { display: grid; grid-template-columns: minmax(4.5rem, .55fr) repeat(2, minmax(0, 1fr)); gap: .5rem; margin-top: .6rem; }
+    .ring-key input { margin-top: .25rem; }
+    .ring-key input[readonly] { color: var(--muted); }
     @media (max-width: 51rem) { .layout { grid-template-columns: 1fr; } }
     @media (max-width: 35rem) {
       main { width: calc(100% - 1.5rem); }
       .editors { grid-template-columns: 1fr; }
       textarea { min-height: 8rem; }
+      .ring-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .ring-fields label:first-child { grid-column: 1 / -1; }
     }
   </style>
 </head>
@@ -131,7 +140,7 @@
         <div class="heading"><h2 id="keys-title">Apps &amp; keys</h2></div>
         <div class="group">
           <label for="apps">Saved app</label>
-          <select id="apps"><option value="">Manual key</option></select>
+          <select id="apps"><option value="">Manual entry</option></select>
         </div>
         <div class="row">
           <button id="add" type="button">New app</button>
@@ -139,13 +148,23 @@
         </div>
         <hr class="separator">
         <div class="group">
-          <label for="key">Encryption key</label>
+          <label for="version">Encryption format</label>
+          <select id="version"><option value="2">V2 · Key ring</option><option value="1">V1 · Single key</option></select>
+        </div>
+        <div class="group">
+          <label for="key" id="key-label">Key ring</label>
           <div class="key-field">
-            <input class="key-input" id="key" type="password" autocomplete="off" spellcheck="false" placeholder="32-byte Base64 key">
+            <input class="key-input" id="key" type="password" autocomplete="off" spellcheck="false" aria-describedby="key-help">
             <button type="button" data-reveal="key" aria-controls="key">Show</button>
           </div>
+          <p class="status" id="key-help"></p>
         </div>
-        <button id="generate" type="button">Generate key</button>
+        <div class="row">
+          <button id="generate" type="button">Generate key</button>
+          <button id="copy-jwks" type="button">Copy JWK Set</button>
+          <button id="copy-jwks64" type="button">Copy jwks64</button>
+        </div>
+        <p class="status" id="rotation-status" role="status"></p>
         <p class="status" id="key-status" role="status"></p>
       </section>
 
@@ -168,7 +187,7 @@
               <textarea id="source" spellcheck="false" aria-describedby="source-format" placeholder="Enter text to encrypt"></textarea>
             </div>
             <div>
-              <div class="editor-label"><label for="result">Output</label><span id="result-format">Base64</span></div>
+              <div class="editor-label"><label for="result">Output</label><span id="result-format">Ciphertext</span></div>
               <textarea id="result" readonly spellcheck="false" aria-describedby="result-format" placeholder="Encrypted text appears here"></textarea>
             </div>
           </div>
@@ -192,13 +211,25 @@
         <input id="app-name" maxlength="100" placeholder="e.g. ToDo Test" autocomplete="off" required autofocus>
       </div>
       <div class="group">
-        <label for="app-key">App key</label>
+        <label for="app-version">Encryption format</label>
+        <select id="app-version"><option value="2">V2 · Key ring</option><option value="1">V1 · Single key</option></select>
+      </div>
+      <div class="group" id="single-key-editor">
+        <label for="app-key" id="app-key-label">App key ring</label>
         <div class="key-field">
-          <input class="key-input" id="app-key" type="password" autocomplete="off" spellcheck="false" placeholder="32-byte Base64 key" required>
+          <input class="key-input" id="app-key" type="password" autocomplete="off" spellcheck="false" aria-describedby="app-key-help" required>
           <button type="button" data-reveal="app-key" aria-controls="app-key">Show</button>
         </div>
+        <p class="status" id="app-key-help"></p>
         <button id="generate-app-key" type="button">Generate key</button>
       </div>
+      <fieldset id="ring-editor" hidden>
+        <legend>App key ring</legend>
+        <p class="status">The active key encrypts. Keep older keys to decrypt existing values. Issued and rotate-by times are UTC.</p>
+        <p class="status" id="draft-rotation-status" role="status"></p>
+        <div id="ring-list" class="ring-list"></div>
+        <button id="add-ring-key" type="button">Add key</button>
+      </fieldset>
       <p id="key-change-warning" class="status" role="status"></p>
       <div class="row">
         <button class="danger" id="delete" type="button" hidden>Delete app</button>
@@ -209,6 +240,27 @@
     </form>
   </dialog>
 
+  <template id="ring-key-template">
+    <fieldset class="ring-key">
+      <legend></legend>
+      <label data-key-label>Base64 key</label>
+      <div class="key-field">
+        <input data-field="key" class="key-input" type="password" autocomplete="off" spellcheck="false" placeholder="32-byte Base64 key">
+        <button type="button" data-action="reveal">Show</button>
+      </div>
+      <div class="ring-fields">
+        <label>Key ID<input data-field="id" type="number" min="1" max="255" step="1"></label>
+        <label>Issued<input data-field="iat" type="datetime-local" step="1" min="1970-01-01T00:00:00" max="9999-12-31T23:59:59"></label>
+        <label>Rotate by<input data-field="rotateBy" type="datetime-local" step="1" min="1970-01-01T00:00:00" max="9999-12-31T23:59:59"></label>
+      </div>
+      <div class="row">
+        <button type="button" data-action="generate">Generate key</button>
+        <button type="button" data-action="activate">Make active</button>
+        <button type="button" class="danger" data-action="remove">Remove key</button>
+      </div>
+    </fieldset>
+  </template>
+
   <script>
     "use strict";
 
@@ -217,12 +269,18 @@
     const storageKeyBase64 = "0BaWnryW1a3ls2Zbz+crJMvmRWc4ixF1I4S/m0Fl5QI=";
     const aes = { name: "AES-GCM", length: 256 };
     const keyBytes = aes.length / 8;
+    const ivBytes = 12;
+    const tagBytes = 16;
+    const maxTimestamp = 253402300799;
+    const rotationWindow = 30 * 24 * 60 * 60;
+    const jwksPrefix = "jwks64:";
     const keyError = "Enter a 32-byte key in standard Base64 (44 characters ending in =).";
     const encoder = new TextEncoder();
     const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
     const byId = (id) => document.getElementById(id);
     const apps = byId("apps");
     const keyInput = byId("key");
+    const versionInput = byId("version");
     const source = byId("source");
     const result = byId("result");
     const cipher = byId("cipher");
@@ -230,18 +288,27 @@
     const copy = byId("copy");
     const dialog = byId("app-dialog");
     const appKey = byId("app-key");
+    const appVersion = byId("app-version");
+    const ringEditor = byId("ring-editor");
+    const ringList = byId("ring-list");
     const appName = byId("app-name");
     const save = byId("save");
     const remove = byId("delete");
     let editingId = "";
     let editingRecord;
     let originalAppKey = "";
+    let loadedMaterial;
+    let draftKeys = [];
+    let usedIds = [];
+    let issuedKeys = {};
+    let originalRingKeys = [];
     let loadingKey = false;
     let running = false;
     let saving = false;
     let storageAvailable = false;
     let keyRequest = 0;
     let cipherRevision = 0;
+    let outputText = "";
 
     function status(id, message = "", error = false) {
       const element = byId(id);
@@ -271,8 +338,158 @@
       return Uint8Array.from(atob(value), (character) => character.charCodeAt(0));
     }
 
-    function gcm(iv) {
-      return { name: aes.name, iv, tagLength: 128 };
+    function canonicalBase64(text) {
+      try {
+        const bytes = fromBase64(text);
+        if (text && toBase64(bytes) === text) return bytes;
+      } catch {
+        // The caller reports which field failed validation.
+      }
+      return null;
+    }
+
+    function toBase64Url(bytes) {
+      return toBase64(bytes).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+    }
+
+    class JsonNumber {
+      constructor(source) {
+        this.source = source;
+      }
+    }
+
+    // Keep number tokens intact and detect duplicate names before an object can collapse them.
+    function readRingJson(text) {
+      const tokens = /[ \t\r\n]*("(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9A-Fa-f]{4}))*"|[{}\[\]:,]|true|false|null|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)/y;
+      let token;
+      const next = () => { token = tokens.exec(text)?.[1]; };
+      const invalid = () => { throw new Error("Invalid JWK Set JSON."); };
+      function readString() {
+        if (!token?.startsWith('"')) invalid();
+        const value = JSON.parse(token);
+        if (!value.isWellFormed()) throw new Error("JWK Set contains invalid Unicode.");
+        next();
+        return value;
+      }
+      function consume(expected) {
+        if (token !== expected) invalid();
+        next();
+      }
+      function readValue(scope) {
+        if (token === "{") {
+          const value = Object.create(null);
+          next();
+          if (token !== "}") {
+            while (true) {
+              const name = readString();
+              if ((scope === "set" || scope === "key") && Object.hasOwn(value, name)) {
+                throw new Error(scope === "set" ? "JWK Set contains a duplicate member." : "A JWK contains a duplicate member.");
+              }
+              consume(":");
+              value[name] = readValue(scope === "set" && name === "keys" ? "keys" : undefined);
+              if (token !== ",") break;
+              next();
+            }
+          }
+          consume("}");
+          return value;
+        }
+        if (token === "[") {
+          const values = [];
+          next();
+          if (token !== "]") {
+            while (true) {
+              values.push(readValue(scope === "keys" ? "key" : undefined));
+              if (token !== ",") break;
+              next();
+            }
+          }
+          consume("]");
+          return values;
+        }
+        if (token?.startsWith('"')) return readString();
+        if (!token || /^[}\]:,]/.test(token)) invalid();
+        const value = /^[-0-9]/.test(token) ? new JsonNumber(token) : JSON.parse(token);
+        next();
+        return value;
+      }
+      // Validate the complete JSON grammar, including trailing text and ignored members.
+      try {
+        JSON.parse(text);
+      } catch {
+        invalid();
+      }
+      next();
+      return readValue("set");
+    }
+
+    function timestampIsValid(value) {
+      return Number.isInteger(value) && value >= 0 && value <= maxTimestamp;
+    }
+
+    function readTimestamp(value, position, field) {
+      if (value === undefined) return undefined;
+      if (!(value instanceof JsonNumber) || !/^(0|[1-9][0-9]*)$/.test(value.source) ||
+          !timestampIsValid(Number(value.source))) {
+        throw new Error(`${position} has an invalid ${field} timestamp.`);
+      }
+      return Number(value.source);
+    }
+
+    function checkDates(iat, rotateBy, position) {
+      if (iat !== undefined && rotateBy !== undefined && rotateBy <= iat) {
+        throw new Error(`${position} must rotate after it was issued.`);
+      }
+    }
+
+    function readJwks(text) {
+      if (!text.startsWith("{")) throw new Error("Enter a JWK Set JSON object.");
+      const { keys } = readRingJson(text);
+      if (!Array.isArray(keys) || !keys.length || keys.length > 255) {
+        throw new Error("A JWK Set must contain 1 to 255 keys.");
+      }
+      return keys.map((jwk, index) => {
+        const position = `JWK entry ${index + 1}`;
+        if (!jwk || jwk.kty !== "oct" || jwk.alg !== "A256GCM") {
+          throw new Error(`${position} must be an oct key with algorithm A256GCM.`);
+        }
+        const id = readKeyId(jwk.kid, position);
+        if (typeof jwk.k !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(jwk.k)) {
+          throw new Error(`${position} must contain a canonical 32-byte base64url key.`);
+        }
+        const key = fromBase64(jwk.k.replaceAll("-", "+").replaceAll("_", "/") + "=");
+        if (key.length !== keyBytes || toBase64Url(key) !== jwk.k) {
+          throw new Error(`${position} must contain a canonical 32-byte base64url key.`);
+        }
+        if (["nbf", "exp", "revoked"].some((name) => Object.hasOwn(jwk, name)) ||
+            (jwk.use !== undefined && jwk.use !== "enc") ||
+            (jwk.key_ops !== undefined && (!Array.isArray(jwk.key_ops) || jwk.key_ops.length !== 2 ||
+              !jwk.key_ops.includes("encrypt") || !jwk.key_ops.includes("decrypt")))) {
+          throw new Error(`${position} has unsupported key restrictions.`);
+        }
+        const iat = readTimestamp(jwk.iat, position, "iat");
+        const rotateBy = readTimestamp(jwk.enigma_rotate_by, position, "enigma_rotate_by");
+        checkDates(iat, rotateBy, position);
+        return { id, key, iat, rotateBy };
+      });
+    }
+
+    function readKeyId(text, position) {
+      if (typeof text !== "string" || !/^[1-9][0-9]{0,2}$/.test(text) ||
+          Number(text) > 255 || String(Number(text)) !== text) {
+        throw new Error(`${position} needs an ID from 1 to 255 without leading zeroes.`);
+      }
+      return Number(text);
+    }
+
+    function trimRing(text) {
+      return text.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+    }
+
+    function gcm(iv, additionalData) {
+      const params = { name: aes.name, iv, tagLength: tagBytes * 8 };
+      if (additionalData) params.additionalData = additionalData;
+      return params;
     }
 
     function decodeKey(value) {
@@ -281,31 +498,99 @@
       return bytes.length === keyBytes && toBase64(bytes) === value ? bytes : null;
     }
 
-    async function encryptText(text, bytes) {
-      const iv = randomBytes(12);
-      const key = await crypto.subtle.importKey("raw", bytes, aes, false, ["encrypt"]);
-      const sealed = await crypto.subtle.encrypt(gcm(iv), key, encoder.encode(text));
-      // v1 Base64 payload: version byte, 12-byte IV, ciphertext and 16-byte tag.
-      return toBase64(Uint8Array.of(1), iv, new Uint8Array(sealed));
+    function parseKeys(text, version) {
+      if (version === 1) {
+        const key = decodeKey(text);
+        if (!key) throw new Error(keyError);
+        return [{ id: 1, key }];
+      }
+      text = trimRing(text);
+      if (!text.isWellFormed() || text.startsWith("\uFEFF")) throw new Error("Ring text must be valid UTF-8 without a byte order mark.");
+      let ring;
+      if (text.startsWith(jwksPrefix)) {
+        const bytes = canonicalBase64(text.slice(jwksPrefix.length));
+        if (!bytes) throw new Error("jwks64 requires canonical, padded Base64.");
+        let json;
+        try {
+          json = trimRing(decoder.decode(bytes));
+        } catch {
+          throw new Error("jwks64 must contain valid UTF-8.");
+        }
+        ring = readJwks(json);
+      } else {
+        ring = text.startsWith("{") ? readJwks(text) : readCompactRing(text);
+      }
+      const ids = new Set();
+      const keys = new Set();
+      for (const { id, key } of ring) {
+        if (ids.has(id)) throw new Error(`Key ID ${id} appears twice.`);
+        const material = toBase64(key);
+        if (keys.has(material)) throw new Error("The ring contains duplicate key bytes.");
+        ids.add(id);
+        keys.add(material);
+      }
+      return ring;
     }
 
-    async function decryptText(text, bytes) {
-      let payload;
-      try {
-        payload = fromBase64(text);
-      } catch {
-        throw new Error("Enter valid Base64 ciphertext.");
+    function readCompactRing(text) {
+      const entries = text.split(/[,\r\n]/).map((entry) => entry.replace(/^[ \t]+|[ \t]+$/g, "")).filter(Boolean);
+      if (!entries.length) throw new Error("Enter at least one key in the ring.");
+      return entries.map((entry, index) => {
+        const separator = entry.indexOf(":");
+        const position = `Key ring entry ${index + 1}`;
+        if (separator < 0 && entries.length > 1) throw new Error(`${position} needs an ID.`);
+        const idText = separator < 0 ? "1" : entry.slice(0, separator);
+        const id = readKeyId(idText, position);
+        const key = decodeKey(entry.slice(separator + 1));
+        if (!key) throw new Error(`Key ID ${id} must contain a canonical 32-byte Base64 key.`);
+        return { id, key };
+      });
+    }
+
+    async function encryptText(text, ring, version) {
+      if (!text.isWellFormed()) throw new Error("Enter well-formed Unicode text.");
+      const active = ring[0];
+      const header = version === 2 ? Uint8Array.of(2, active.id) : Uint8Array.of(1);
+      const iv = randomBytes(ivBytes);
+      const key = await crypto.subtle.importKey("raw", active.key, aes, false, ["encrypt"]);
+      const sealed = await crypto.subtle.encrypt(gcm(iv, version === 2 ? header : undefined), key, encoder.encode(text));
+      return "enc:" + toBase64(header, iv, new Uint8Array(sealed));
+    }
+
+    async function decryptText(text, ring) {
+      const encoded = text.startsWith("enc:") ? text.slice(4) : text;
+      const payload = canonicalBase64(encoded);
+      if (!payload) throw new Error("Enter canonical, padded Base64 ciphertext.");
+      const version = payload[0];
+      if (version !== 1 && version !== 2) throw new Error("Unsupported ciphertext version.");
+      const headerLength = version === 2 ? 2 : 1;
+      const dataOffset = headerLength + ivBytes;
+      if (payload.length < dataOffset + tagBytes) throw new Error("Ciphertext is too short.");
+      let candidates = ring;
+      if (version === 2) {
+        const id = payload[1];
+        if (!id) throw new Error("Key ID 0 is invalid.");
+        candidates = ring.filter((entry) => entry.id === id);
+        if (!candidates.length) throw new Error(`The key ring has no key with ID ${id}.`);
       }
-      if (payload.length < 29 || payload[0] !== 1) {
-        throw new Error("Enter Base64 ciphertext in Enigma’s format.");
+      const params = gcm(payload.subarray(headerLength, dataOffset),
+        version === 2 ? payload.subarray(0, headerLength) : undefined);
+      for (const entry of candidates) {
+        const key = await crypto.subtle.importKey("raw", entry.key, aes, false, ["decrypt"]);
+        let plaintext;
+        try {
+          plaintext = await crypto.subtle.decrypt(params, key, payload.subarray(dataOffset));
+        } catch (error) {
+          if (error.name !== "OperationError") throw error;
+          continue;
+        }
+        try {
+          return decoder.decode(plaintext);
+        } catch {
+          throw new Error("The authenticated plaintext is invalid UTF-8.");
+        }
       }
-      const key = await crypto.subtle.importKey("raw", bytes, aes, false, ["decrypt"]);
-      try {
-        const plaintext = await crypto.subtle.decrypt(gcm(payload.subarray(1, 13)), key, payload.subarray(13));
-        return decoder.decode(plaintext);
-      } catch {
-        throw new Error("Decryption failed. Check the key and ciphertext.");
-      }
+      throw new Error("Decryption failed. Check the key and ciphertext.");
     }
 
     async function sealAppKey(secret) {
@@ -321,10 +606,193 @@
       return decoder.decode(await crypto.subtle.decrypt(gcm(bytes.subarray(0, 12)), key, bytes.subarray(12)));
     }
 
+    function keyRows(text, version) {
+      return parseKeys(text, version).map((entry) => ({ ...entry, key: toBase64(entry.key) }));
+    }
+
+    function ringText(keys) {
+      return keys.map(({ id, key }) => `${id}:${key}`).join(",");
+    }
+
+    function jwkSet(keys) {
+      return { keys: keys.map(({ id, key, iat, rotateBy }) => ({
+        kty: "oct", alg: "A256GCM", kid: String(id), k: toBase64Url(key), iat, enigma_rotate_by: rotateBy
+      })) };
+    }
+
+    function unpackMaterial(secret, version) {
+      if (secret.startsWith("{")) {
+        const material = JSON.parse(secret);
+        if (!Array.isArray(material.usedIds)) throw new Error("Invalid saved key material.");
+        if (material.schema === 2) {
+          return { keys: keyRows(JSON.stringify(material.ring), 2), usedIds: material.usedIds, issuedKeys: material.issuedKeys };
+        }
+        if (material.schema !== 1 || !Array.isArray(material.keys)) {
+          throw new Error("Invalid saved key material.");
+        }
+        const keys = material.keys.map(({ id, key, createdOn, expiresOn }) => ({
+          id, key,
+          iat: createdOn ? Date.parse(createdOn + "T00:00:00Z") / 1000 : undefined,
+          rotateBy: expiresOn ? Date.parse(expiresOn + "T23:59:59Z") / 1000 : undefined
+        }));
+        return { keys, usedIds: material.usedIds, issuedKeys: material.issuedKeys };
+      }
+      if (version === 1) {
+        return { keys: [{ id: 1, key: secret }], usedIds: [] };
+      }
+      const keys = keyRows(secret, version);
+      return { keys, usedIds: keys.map(({ id }) => id) };
+    }
+
+    function rotationDue(key, now) {
+      if (!timestampIsValid(key?.rotateBy) || key.rotateBy > now + rotationWindow) return "ok";
+      return key.rotateBy <= now ? "overdue" : "due";
+    }
+
+    function showRotation(id, key) {
+      const state = rotationDue(key, Math.floor(Date.now() / 1000));
+      if (state === "ok") {
+        status(id);
+        return;
+      }
+      const deadline = new Date(key.rotateBy * 1000).toISOString().replace("T", " ").replace(".000Z", " UTC");
+      status(id, `Active key ${key.id} rotation ${state === "due" ? "is due within 30 days" : "is overdue"} (${deadline}).`, true);
+    }
+
+    function nextKeyId() {
+      const taken = new Set([...usedIds, ...draftKeys.map(({ id }) => Number(id))]);
+      for (let id = 1; id <= 255; id++) {
+        if (!taken.has(id)) return id;
+      }
+    }
+
+    function updateRingWarning() {
+      let changed = false;
+      if (editingRecord) {
+        const previousVersion = editingRecord.version ?? 1;
+        if (Number(appVersion.value) !== previousVersion) {
+          changed = true;
+        } else if (previousVersion === 1) {
+          changed = appKey.value !== originalAppKey;
+        } else {
+          changed = originalRingKeys.some(({ id }) => !draftKeys.some((draft) => draft.saved && draft.id === id));
+        }
+      }
+      const warning = "Removing or replacing a key can make older values unreadable. Keep a copy of the previous key or ring.";
+      status("key-change-warning", changed ? warning : "", changed);
+    }
+
+    function renderRing(focusIndex, action = "key") {
+      ringList.replaceChildren(...draftKeys.map((entry, index) => {
+        const card = byId("ring-key-template").content.firstElementChild.cloneNode(true);
+        const field = (name) => card.querySelector(`[data-field="${name}"]`);
+        const control = (name) => card.querySelector(`[data-action="${name}"]`);
+        const keyField = field("key");
+        const reveal = control("reveal");
+        const title = card.querySelector("legend");
+        function updateTitle() {
+          const role = index === 0 ? "Active key" : "Decryption key";
+          title.textContent = Number.isInteger(entry.id) ? `${role} · ID ${entry.id}` : role;
+        }
+        updateTitle();
+        keyField.id = `ring-key-${index}`;
+        card.querySelector("[data-key-label]").htmlFor = keyField.id;
+        reveal.setAttribute("aria-controls", keyField.id);
+        for (const input of card.querySelectorAll("[data-field]")) {
+          const name = input.dataset.field;
+          const timestamp = input.type === "datetime-local";
+          input.value = timestamp && entry[name] !== undefined
+            ? new Date(entry[name] * 1000).toISOString().slice(0, 19) : (entry[name] ?? "");
+          input.addEventListener("input", () => {
+            entry[name] = timestamp ? (input.value ? input.valueAsNumber / 1000 : undefined)
+              : (name === "id" ? input.valueAsNumber : input.value);
+            if (name === "id") updateTitle();
+            status("app-status");
+            showRotation("draft-rotation-status", draftKeys[0]);
+          });
+        }
+        keyField.readOnly = field("id").readOnly = entry.saved;
+        control("generate").hidden = entry.saved;
+        control("activate").hidden = index === 0;
+        reveal.addEventListener("click", () => {
+          keyField.type = keyField.type === "password" ? "text" : "password";
+          reveal.textContent = keyField.type === "password" ? "Show" : "Hide";
+        });
+        control("generate").addEventListener("click", () => {
+          keyField.value = entry.key = generateKey();
+          entry.iat = Math.floor(Date.now() / 1000);
+          field("iat").value = new Date(entry.iat * 1000).toISOString().slice(0, 19);
+          status("app-status");
+          showRotation("draft-rotation-status", draftKeys[0]);
+        });
+        control("activate").addEventListener("click", () => {
+          draftKeys.splice(index, 1);
+          draftKeys.unshift(entry);
+          renderRing(0);
+        });
+        control("remove").addEventListener("click", () => {
+          if (!confirm("Remove this key from the ring? Values encrypted with it may become unreadable after you save.")) return;
+          draftKeys.splice(index, 1);
+          renderRing(Math.min(index, draftKeys.length - 1), "remove");
+          if (!draftKeys.length) byId("add-ring-key").focus();
+        });
+        return card;
+      }));
+      if (focusIndex >= 0) ringList.children[focusIndex]?.querySelector(`[data-field="${action}"], [data-action="${action}"]`)?.focus();
+      status("app-status");
+      showRotation("draft-rotation-status", draftKeys[0]);
+      updateRingWarning();
+    }
+
+    function updateAppEditor() {
+      const v2 = appVersion.value === "2";
+      byId("single-key-editor").hidden = v2;
+      ringEditor.hidden = !v2;
+      appKey.disabled = v2;
+      if (v2 && !draftKeys.length && decodeKey(appKey.value)) {
+        const id = nextKeyId();
+        if (id) draftKeys.push({ id, key: appKey.value, saved: false });
+      }
+      if (!v2 && !appKey.value) appKey.value = draftKeys[0]?.key ?? "";
+      if (v2) renderRing();
+      updateRingWarning();
+    }
+
+    function draftMaterial(version) {
+      if (version === 1) return { schema: 1, keys: keyRows(appKey.value, version), usedIds };
+      const ring = parseKeys(ringText(draftKeys), version);
+      for (const entry of draftKeys) {
+        if (!entry.saved && usedIds.includes(entry.id)) throw new Error(`Key ID ${entry.id} has already been used in this ring.`);
+        if ([entry.iat, entry.rotateBy].some((value) => value !== undefined && !timestampIsValid(value))) {
+          throw new Error(`Key ID ${entry.id} has an invalid UTC timestamp.`);
+        }
+        checkDates(entry.iat, entry.rotateBy, `Key ID ${entry.id}`);
+      }
+      ring.forEach((entry, index) => {
+        entry.iat = draftKeys[index].iat;
+        entry.rotateBy = draftKeys[index].rotateBy;
+      });
+      return { schema: 2, ring: jwkSet(ring), usedIds: [...new Set([...usedIds, ...ring.map(({ id }) => id)])] };
+    }
+
+    async function rememberIssuedKeys(material) {
+      const history = { ...issuedKeys };
+      const current = material.schema === 2 ? keyRows(JSON.stringify(material.ring), 2) : [];
+      for (const { id, key } of [...originalRingKeys, ...current]) {
+        const digest = toBase64(new Uint8Array(await crypto.subtle.digest("SHA-256", decodeKey(key))));
+        if (Object.hasOwn(history, digest) && history[digest] !== id) {
+          throw new Error(`Key ID ${id} uses key bytes previously issued under ID ${history[digest]}.`);
+        }
+        history[digest] = id;
+      }
+      material.issuedKeys = history;
+    }
+
     function readApps() {
       const records = JSON.parse(localStorage.getItem(storageName) ?? "[]");
       if (!Array.isArray(records) || records.some((app) =>
-        typeof app?.id !== "string" || typeof app.name !== "string" || typeof app.sealed !== "string")) {
+        typeof app?.id !== "string" || typeof app.name !== "string" || typeof app.sealed !== "string" ||
+        (app.version !== undefined && app.version !== 1 && app.version !== 2))) {
         throw new Error("Invalid saved apps");
       }
       return records;
@@ -333,11 +801,11 @@
     function refreshApps(selected = apps.value) {
       try {
         const records = readApps();
-        apps.replaceChildren(new Option("Manual key", ""), ...records.map((app) => new Option(app.name, app.id)));
+        apps.replaceChildren(new Option("Manual entry", ""), ...records.map((app) => new Option(app.name, app.id)));
         apps.value = records.some((app) => app.id === selected) ? selected : "";
         storageAvailable = true;
       } catch {
-        apps.replaceChildren(new Option("Manual key", ""));
+        apps.replaceChildren(new Option("Manual entry", ""));
         storageAvailable = false;
         status("key-status", "Saved apps could not be read from this browser.", true);
       }
@@ -346,6 +814,7 @@
 
     function updateKeyControls() {
       keyInput.disabled = loadingKey;
+      versionInput.disabled = loadingKey || Boolean(apps.value);
       byId("add").disabled = loadingKey || !storageAvailable;
       byId("edit").disabled = loadingKey || !storageAvailable || !apps.value;
       run.disabled = loadingKey || running || !globalThis.crypto?.subtle;
@@ -355,11 +824,66 @@
       input.type = visible ? "text" : "password";
       const button = document.querySelector(`[data-reveal="${input.id}"]`);
       button.textContent = visible ? "Hide" : "Show";
-      button.setAttribute("aria-label", `${button.textContent} ${input === appKey ? "app key" : "encryption key"}`);
+      button.setAttribute("aria-label", `${button.textContent} ${byId(input.id + "-label").textContent.toLowerCase()}`);
+    }
+
+    function updateKeyField(input, version) {
+      const ring = version === 2;
+      const label = input === appKey ? (ring ? "App key ring" : "App key") : (ring ? "Key ring" : "Encryption key");
+      byId(input.id + "-label").textContent = label;
+      input.placeholder = ring ? "ID:Base64 key, ID:Base64 key" : "32-byte Base64 key";
+      status(input.id + "-help", ring ? "Paste ID:key entries, a JWK Set, or jwks64. The first key encrypts. A bare key uses ID 1." : "Use one 32-byte Base64 key.");
+      if (input === keyInput) {
+        byId("copy-jwks").hidden = !ring;
+        byId("copy-jwks64").hidden = !ring;
+      }
+      setVisibility(input, input.type === "text");
+    }
+
+    function allowMultilineRingPaste(input, format) {
+      input.addEventListener("paste", (event) => {
+        const pasted = event.clipboardData?.getData("text/plain") ?? "";
+        if (format.value !== "2" || !/[\r\n]/.test(pasted)) return;
+        event.preventDefault();
+        const trimmed = trimRing(pasted);
+        try {
+          if (trimmed.startsWith("{") || trimmed.startsWith(jwksPrefix)) {
+            const parsed = parseKeys(trimmed, 2);
+            input.value = JSON.stringify(jwkSet(parsed));
+          } else {
+            input.setRangeText(pasted.replace(/[\r\n]+/g, ","), input.selectionStart, input.selectionEnd, "end");
+          }
+        } catch (error) {
+          status("key-status", error.message, true);
+          return;
+        }
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    }
+
+    function updateManualRotation() {
+      try {
+        const ring = parseKeys(keyInput.value, Number(versionInput.value));
+        showRotation("rotation-status", ring[0]);
+      } catch {
+        status("rotation-status");
+      }
+    }
+
+    async function copyRing(tagged) {
+      try {
+        const ring = parseKeys(keyInput.value, 2);
+        const json = JSON.stringify(jwkSet(ring), null, tagged ? undefined : 2);
+        await navigator.clipboard.writeText(tagged ? jwksPrefix + toBase64(encoder.encode(json)) : json);
+        status("key-status", tagged ? "jwks64 copied." : "JWK Set copied.");
+      } catch (error) {
+        status("key-status", error.name === "NotAllowedError" ? "Clipboard access was denied." : error.message, true);
+      }
     }
 
     function invalidateResult() {
       cipherRevision++;
+      outputText = "";
       result.value = "";
       copy.disabled = true;
       status("cipher-status");
@@ -367,20 +891,24 @@
 
     function setManualKey() {
       keyRequest++;
+      loadedMaterial = undefined;
       loadingKey = false;
       apps.value = "";
       updateKeyControls();
       invalidateResult();
       status("key-status");
+      updateManualRotation();
     }
 
     async function loadSelectedApp() {
       const request = ++keyRequest;
       const id = apps.value;
+      loadedMaterial = undefined;
       keyInput.value = "";
       setVisibility(keyInput, false);
       invalidateResult();
       status("key-status");
+      status("rotation-status");
       loadingKey = Boolean(id);
       updateKeyControls();
       if (!id) return;
@@ -389,8 +917,20 @@
         const record = readApps().find((app) => app.id === id);
         const secret = await openAppKey(record.sealed);
         if (request === keyRequest) {
-          keyInput.value = secret;
-          if (!decodeKey(secret)) status("key-status", "This saved app needs a 32-byte Base64 key. Use Edit app to replace it.", true);
+          versionInput.value = String(record.version ?? 1);
+          updateKeyField(keyInput, Number(versionInput.value));
+          loadedMaterial = unpackMaterial(secret, Number(versionInput.value));
+          const rows = loadedMaterial.keys;
+          const hasDates = rows.some((entry) => entry.iat !== undefined || entry.rotateBy !== undefined);
+          keyInput.value = record.version !== 2 ? rows[0].key : hasDates
+            ? JSON.stringify(jwkSet(rows.map((entry) => ({ ...entry, key: decodeKey(entry.key) }))))
+            : ringText(rows);
+          try {
+            parseKeys(keyInput.value, Number(versionInput.value));
+            showRotation("rotation-status", rows[0]);
+          } catch (error) {
+            status("key-status", `${error.message} Use Edit app to update the saved keys.`, true);
+          }
         }
       } catch {
         if (request === keyRequest) status("key-status", "This app’s saved key could not be loaded.", true);
@@ -409,13 +949,31 @@
         if (id && !editingRecord) throw new Error("Missing app");
         byId("dialog-title").textContent = id ? "Edit app" : "New app";
         appName.value = editingRecord?.name ?? "";
-        appKey.value = keyInput.value;
+        const version = id ? (editingRecord.version ?? 1) : Number(versionInput.value);
+        appVersion.value = String(version);
+        usedIds = id ? (loadedMaterial?.usedIds ?? []) : [];
+        issuedKeys = id ? (loadedMaterial?.issuedKeys ?? {}) : {};
+        draftKeys = [];
+        if (version === 2) {
+          try {
+            const keys = id ? (loadedMaterial?.keys ?? []) : keyRows(keyInput.value, 2);
+            draftKeys = keys.map((key) => ({ ...key, saved: Boolean(id) }));
+          } catch {
+            // Manual input may be incomplete. Start with an empty draft.
+          }
+          if (!draftKeys.length && !id) {
+            draftKeys.push({ id: 1, key: "", saved: false });
+          }
+        }
+        originalRingKeys = id ? draftKeys.map(({ id, key }) => ({ id, key })) : [];
+        appKey.value = version === 1 ? keyInput.value : "";
         originalAppKey = id ? appKey.value : "";
         setVisibility(appKey, false);
+        updateKeyField(appKey, 1);
         remove.hidden = !id;
         byId("generate-app-key").hidden = Boolean(id);
-        status("key-change-warning");
         status("app-status");
+        updateAppEditor();
         dialog.showModal();
       } catch {
         status("key-status", "Could not open this app. Try selecting it again.", true);
@@ -425,7 +983,8 @@
     function currentAppIndex(records) {
       const index = records.findIndex((app) => app.id === editingId);
       const current = records[index];
-      if (!current || current.name !== editingRecord.name || current.sealed !== editingRecord.sealed) {
+      if (!current || current.name !== editingRecord.name || current.sealed !== editingRecord.sealed ||
+          current.version !== editingRecord.version) {
         throw new Error("This app changed in another tab. Reopen it and try again.");
       }
       return index;
@@ -439,9 +998,32 @@
 
     apps.addEventListener("change", loadSelectedApp);
     keyInput.addEventListener("input", setManualKey);
+    versionInput.addEventListener("change", () => {
+      updateKeyField(keyInput, Number(versionInput.value));
+      invalidateResult();
+      updateManualRotation();
+    });
+    appVersion.addEventListener("change", () => {
+      updateAppEditor();
+      status("app-status");
+    });
+    allowMultilineRingPaste(keyInput, versionInput);
+    updateKeyField(keyInput, Number(versionInput.value));
+    byId("copy-jwks").addEventListener("click", () => copyRing(false));
+    byId("copy-jwks64").addEventListener("click", () => copyRing(true));
+    byId("add-ring-key").addEventListener("click", () => {
+      const id = nextKeyId();
+      if (!id) {
+        status("app-status", "All 255 key IDs have been used. Start a new ring to continue.", true);
+        return;
+      }
+      draftKeys.push({ id, key: "", saved: false });
+      renderRing(draftKeys.length - 1);
+    });
     byId("generate").addEventListener("click", () => {
       setManualKey();
       keyInput.value = generateKey();
+      updateManualRotation();
       status("key-status", "Key generated. Use New app to save it.");
     });
     byId("generate-app-key").addEventListener("click", () => {
@@ -452,9 +1034,7 @@
     });
     appKey.addEventListener("input", () => {
       status("app-status");
-      const changed = Boolean(editingId) && appKey.value !== originalAppKey;
-      const warning = "Changing this app’s key will prevent it from decrypting values encrypted with the previous key. Keep a copy of the previous key.";
-      status("key-change-warning", changed ? warning : "", changed);
+      updateRingWarning();
     });
     byId("add").addEventListener("click", () => openAppDialog(""));
     byId("edit").addEventListener("click", () => openAppDialog(apps.value));
@@ -463,8 +1043,14 @@
       if (saving) event.preventDefault();
     });
     dialog.addEventListener("close", () => {
+      if (dialog.open) return;
       appKey.value = "";
       originalAppKey = "";
+      draftKeys = [];
+      usedIds = [];
+      issuedKeys = {};
+      originalRingKeys = [];
+      ringList.replaceChildren();
       editingRecord = undefined;
     });
 
@@ -477,20 +1063,29 @@
         appName.focus();
         return;
       }
-      if (!decodeKey(appKey.value)) {
-        status("app-status", keyError, true);
-        appKey.focus();
+      const version = Number(appVersion.value);
+      let material;
+      try {
+        material = draftMaterial(version);
+      } catch (error) {
+        status("app-status", error.message, true);
         return;
       }
       saving = true;
-      save.disabled = remove.disabled = byId("cancel").disabled = appName.disabled = appKey.disabled = true;
+      save.disabled = remove.disabled = byId("cancel").disabled = appName.disabled = appKey.disabled = appVersion.disabled = ringEditor.disabled = true;
       status("app-status");
       try {
-        const sealed = await sealAppKey(appKey.value);
+        try {
+          await rememberIssuedKeys(material);
+        } catch (error) {
+          status("app-status", error.message, true);
+          return;
+        }
+        const sealed = await sealAppKey(JSON.stringify(material));
         const records = readApps();
         const id = editingId || crypto.randomUUID();
         const index = editingId ? currentAppIndex(records) : records.length;
-        records[index] = { id, name, sealed };
+        records[index] = { id, name, version, sealed };
         localStorage.setItem(storageName, JSON.stringify(records));
         dialog.close();
         refreshApps(id);
@@ -502,7 +1097,8 @@
         }
       } finally {
         saving = false;
-        save.disabled = remove.disabled = byId("cancel").disabled = appName.disabled = appKey.disabled = false;
+        save.disabled = remove.disabled = byId("cancel").disabled = appName.disabled = appVersion.disabled = ringEditor.disabled = false;
+        appKey.disabled = appVersion.value === "2";
       }
     });
 
@@ -533,9 +1129,9 @@
       if (event.target.name !== "mode") return;
       const encrypting = cipher.elements.mode.value === "encrypt";
       run.textContent = encrypting ? "Encrypt" : "Decrypt";
-      byId("source-format").textContent = encrypting ? "Plain text" : "Base64";
-      byId("result-format").textContent = encrypting ? "Base64" : "Plain text";
-      source.placeholder = encrypting ? "Enter text to encrypt" : "Paste Base64 to decrypt";
+      byId("source-format").textContent = encrypting ? "Plain text" : "Ciphertext";
+      byId("result-format").textContent = encrypting ? "Ciphertext" : "Plain text";
+      source.placeholder = encrypting ? "Enter text to encrypt" : "Paste v1 or v2 ciphertext";
       result.placeholder = encrypting ? "Encrypted text appears here" : "Decrypted text appears here";
       invalidateResult();
     });
@@ -551,32 +1147,31 @@
         keyInput.focus();
         return;
       }
-      const key = decodeKey(keyInput.value);
-      if (!key) {
-        status("cipher-status", keyError, true);
+      const version = Number(versionInput.value);
+      let ring;
+      try {
+        ring = parseKeys(keyInput.value, version);
+      } catch (error) {
+        status("cipher-status", error.message, true);
         keyInput.focus();
         return;
       }
       const encrypting = cipher.elements.mode.value === "encrypt";
-      if (!source.value || (!encrypting && !source.value.trim())) {
-        status("cipher-status", "Enter text in the input field.", true);
-        source.focus();
-        return;
-      }
       running = true;
       updateKeyControls();
       status("cipher-status", encrypting ? "Encrypting…" : "Decrypting…");
       try {
         const operation = encrypting ? encryptText : decryptText;
-        const output = await operation(source.value, key);
+        const output = await operation(source.value, ring, version);
         if (revision === cipherRevision) {
+          outputText = output;
           result.value = output;
           copy.disabled = !output;
           status("cipher-status", encrypting ? "Text encrypted." : "Text decrypted.");
         }
       } catch (error) {
         if (revision === cipherRevision) {
-          status("cipher-status", encrypting ? "Encryption failed. Try again." : error.message, true);
+          status("cipher-status", error.message, true);
         }
       } finally {
         running = false;
@@ -587,7 +1182,7 @@
     copy.addEventListener("click", async () => {
       const revision = cipherRevision;
       try {
-        await navigator.clipboard.writeText(result.value);
+        await navigator.clipboard.writeText(outputText);
         if (revision === cipherRevision) status("cipher-status", "Output copied.");
       } catch {
         if (revision !== cipherRevision) return;
